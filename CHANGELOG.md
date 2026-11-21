@@ -1,6 +1,6 @@
 # Guildhall
 
-## Unreleased
+## 1.0.4
 
 - **Fixed: since the game's update of 20 November, guildies' professions stopped showing.** The
   game no longer names any realm, and Guildhall wrote every name with one, so it filed your guild,
