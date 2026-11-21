@@ -115,14 +115,32 @@ local function NormalizeRealm(realm)
 end
 GH.NormalizeRealm = NormalizeRealm
 
+-- Our realm, or nil while none is known - never "". Forever's build 1.60.1.71037 (2026-11-20) names no
+-- realm at all: GetRealmName() and GetNormalizedRealmName() are both "", so every key came out "Name-" and
+-- the guild's store, our own record and every guildie were somebody new. The library keeps the realm the
+-- client last named for this character (LibForever 1.2.0), so ask it first.
 function GH.Realm()
-    return GetNormalizedRealmName() or NormalizeRealm(GetRealmName())
+    local r
+    if LIB and LIB.Realm then
+        r = LIB.Realm()
+    else
+        r = GetNormalizedRealmName and GetNormalizedRealmName()
+        if type(r) ~= "string" or r == "" then r = NormalizeRealm(GetRealmName and GetRealmName() or "") end
+    end
+    if type(r) ~= "string" or r == "" then return nil end
+    return r
 end
 
--- Always "Name-Realm", the form addon messages and the guild roster use.
+-- Always "Name-Realm", the form addon messages and the guild roster use - or the name alone while no
+-- realm is known at all, never "Name-".
 function GH.FullName(name)
     if not name or name == "" then return nil end
-    if not name:find("-", 1, true) then name = name .. "-" .. GH.Realm() end
+    if name:sub(-1) == "-" then name = name:sub(1, -2) end
+    if name == "" then return nil end
+    if not name:find("-", 1, true) then
+        local realm = GH.Realm()
+        if realm then name = name .. "-" .. realm end
+    end
     return name
 end
 
@@ -130,16 +148,18 @@ end
 -- built from the first value alone drops half the name - and the guild channel uses the whole of it.
 -- The library owns that composition (LIB.Me -> LIB.UnitKey); ours is only for a client without it.
 function GH.Me()
-    if not GH._me then
-        if LIB and LIB.Me then
-            GH._me = LIB.Me()
-            if GH._me then return GH._me end
-        end
+    if GH._me then return GH._me end
+    local me = LIB and LIB.Me and LIB.Me()
+    if not me then
         local n = UnitName("player")
         if not n or n == UNKNOWNOBJECT then return nil end
-        GH._me = GH.FullName(n)
+        me = GH.FullName(n)
     end
-    return GH._me
+    -- Kept for the session only with its realm, or once the realm is known to be unknowable (GH.namesFinal,
+    -- set at login): until a saved table is there the library cannot recall the realm yet, and a name kept
+    -- without it would make us somebody else for the rest of the session (2026-11-20).
+    if me and (me:find("-", 1, true) or GH.namesFinal) then GH._me = me end
+    return me
 end
 
 -- Name for display: drops our own realm, and the surname when the player has chosen to hide those.
@@ -172,8 +192,11 @@ local function plainRealm(s) return (s or ""):gsub("[%s%-']", ""):lower() end
 function GH.WhisperName(full)
     if not full then return nil end
     if LIB and LIB.WhisperName then return LIB.WhisperName(full) end
-    local name, realm = full:match("^(.-)%-(.+)$")
+    local name, realm = full:match("^(.-)%-(.*)$")
     if not name then return full end
+    -- A client that names no realm names everybody by name alone, as its own roster does.
+    local raw = GetRealmName and GetRealmName()
+    if realm == "" or type(raw) ~= "string" or raw == "" then return name end
     return plainRealm(realm) == plainRealm(GH.Realm()) and name or full
 end
 
@@ -429,7 +452,11 @@ function GH.GuildKey()
     if not name then return nil end
     -- GetGuildInfo gives the realm raw and only for a guild from another realm; GH.Realm() gives it
     -- packed. Both go through the same normaliser, so one guild is always one key.
-    return name .. "-" .. NormalizeRealm(realm or GH.Realm())
+    if type(realm) ~= "string" or realm == "" then realm = GH.Realm() end
+    -- No realm known at all: the guild's name alone, never "Guild-", a store nobody had - and not before
+    -- login, when the library cannot have recalled the realm yet (GH.namesFinal).
+    if not realm then return GH.namesFinal and name or nil end
+    return name .. "-" .. NormalizeRealm(realm)
 end
 
 -- Guild stores saved under a raw-realm key by an older build ("Name-Bleeding Hollow"): fold them
@@ -447,7 +474,14 @@ function GH.MergeGuildKeys()
         else
             name, realm = key:match("^(.*)%-([^%-]+)$")
         end
-        local packed = name and (name .. "-" .. NormalizeRealm(realm))
+        local packed
+        if name and realm == "" then
+            -- "Guild-": written by Guildhall 1.0.3 while the client named no realm (build 71037). The
+            -- guild we are in goes back under its key; another guild's waits for a character in it.
+            packed = (name == mine) and GH.GuildKey() or nil
+        elseif name then
+            packed = name .. "-" .. NormalizeRealm(realm)
+        end
         if packed and packed ~= key then
             local dst = guilds[packed]
             if not dst then
@@ -817,15 +851,76 @@ end
 -- So a name from the wire whose realm is not ours becomes ours - but only when that spelling is
 -- one we actually know (a guildie, or ourselves), and never when the name as written is known
 -- already. The client cannot tell two such names apart either: it shows them without a realm.
+-- Since build 1.60.1.71037 (2026-11-20) the client names no realm at all, and a name arrives in two more
+-- spellings: "Name-" from a Guildhall 1.0.3 that built its own name on that client, and "Name" alone from a
+-- player whose realm was never known (a first install on it). Both are the same player as "Name-OurRealm".
 function GH.LocalKey(full)
     if type(full) ~= "string" then return full end
     local me = GH.Me()
     if full == me or GH.KnownGuildie(full) then return full end
-    local name = full:match("^(.-)%-[^%-]+$")
-    if not name or name == "" then return full end
-    local ours = name .. "-" .. GH.Realm()
-    if ours ~= full and (ours == me or GH.KnownGuildie(ours)) then return ours end
+    local name = full:match("^(.-)%-[^%-]*$") or full
+    if name == "" then return full end
+    local ours = GH.FullName(name)
+    if ours and ours ~= full and (ours == me or GH.KnownGuildie(ours)) then return ours end
     return full
+end
+
+-- Names Guildhall 1.0.3 wrote as "Name-" on build 71037, before it knew to keep the realm: our own record,
+-- our craft requests, the guildies in the guild we are in, and the block list. Every guildie we ever filed
+-- was filed under OUR realm - the client never named theirs - so "Name-" is "Name-<our realm>", the key
+-- they had the day before, and what arrived since merges into what we held (the newer revision wins).
+-- Another guild's names wait for a character in it, and an alt's record for that alt.
+function GH.MergeBareNames()
+    if not (GH.Codec and GH.Codec.ItemIdFromString) then return end   -- fail closed, like the merges above
+    local db, me = GH.DB(), GH.Me()
+    if not me then return end
+    local function Fixed(key)
+        if type(key) == "string" and #key > 1 and key:sub(-1) == "-" then return GH.FullName(key) end
+    end
+    local renames, seen = {}, {}
+    local function Note(key)
+        local to = Fixed(key)
+        if to and to ~= key and not seen[key] then
+            seen[key] = true
+            renames[#renames + 1] = { key, to }
+        end
+    end
+    for key in pairs(db.chars) do
+        if Fixed(key) == me then Note(key) end
+    end
+    local g = GH.GuildKey() and db.guilds[GH.GuildKey()]
+    if g then
+        for key, p in pairs(g.members or {}) do
+            Note(key)
+            if Fixed(p.via) then p.via = Fixed(p.via) end
+        end
+        for _, side in ipairs({ "incoming", "outgoing" }) do
+            for _, o in pairs(g[side] or {}) do
+                Note(o.requester)
+                Note(o.crafter)
+            end
+        end
+    end
+    -- Collected first and applied after: adding a key to a table that is being walked is undefined in Lua.
+    for _, both in ipairs(renames) do
+        local from, to = both[1], both[2]
+        local rec = db.chars[from]
+        if rec and to == me then
+            db.chars[me] = db.chars[me] and MergeCharRecord(rec, db.chars[me]) or rec
+            db.chars[me].owner = me
+            db.chars[from] = nil
+        end
+        GH.RenameOwner(from, to)
+        GH.dbg("merged %s into %s", from, to)
+    end
+    local blocked = {}
+    for key, at in pairs(db.blocked or {}) do
+        if Fixed(key) then blocked[key] = at end
+    end
+    for key, at in pairs(blocked) do
+        db.blocked[key] = nil
+        db.blocked[Fixed(key)] = db.blocked[Fixed(key)] or at
+    end
 end
 
 -- No roster-only "is this a guildie" test any more: the roster can be empty or partial on Forever,
@@ -890,13 +985,17 @@ GH.On("PLAYER_LOGIN", function()
     local lost = GuildhallDB == nil and GuildhallCharDB.used
     GuildhallCharDB.used = true
     GH.DB()
+    -- Let LibForever compare our table with the other YippYapp addons': if none of them loaded, the
+    -- client dropped them all. It says so once for the whole family, so we stay quiet then.
+    -- Before anything here asks who we are: on a client that names no realm the library finds ours in the
+    -- saved tables it knows (2026-11-20), and until ours is registered it may know none.
+    if LIB and LIB.RegisterSavedTable then LIB.RegisterSavedTable(GuildhallDB) end
+    GH.namesFinal = true
     GH.MergeGuildKeys()
+    GH.MergeBareNames()
     GH.MergeCharNames()
     GH.MergeGuildieNames()
     GH.MyData()
-    -- Let LibForever compare our table with the other YippYapp addons': if none of them loaded, the
-    -- client dropped them all. It says so once for the whole family, so we stay quiet then.
-    if LIB and LIB.RegisterSavedTable then LIB.RegisterSavedTable(GuildhallDB) end
     -- Two questions, two sources. The marker decides WHAT we say: it is written at every login, so
     -- only a character that has been here before can have lost anything, and a first login sees
     -- nothing. The client build decides HOW we say it: telling someone to restart a client where a

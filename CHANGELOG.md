@@ -1,5 +1,17 @@
 # Guildhall
 
+## Unreleased
+
+- **Fixed: since the game's update of 20 November, guildies' professions stopped showing.** The
+  game no longer names any realm, and Guildhall wrote every name with one, so it filed your guild,
+  you and every guildie under names nobody had. The directory started over empty, and the answers
+  guildies send each other - their professions, posts and craft requests - went nowhere, so most
+  of you saw only your own professions, or none at all. Your guild's directory, your own posts and
+  your craft requests are back where they were, and anything that arrived since is kept. A guildie
+  still on the old version may stay missing until they update too.
+- **Fixed: whispering a guildie from Guildhall went to nobody** after the same update: their name
+  was written with a dash on the end, which the game reads as somebody who doesn't exist.
+
 ## 1.0.3
 
 - **Fixed: guildies on another part of the server never showed up.** On the live servers one
