@@ -1,5 +1,9 @@
 # Guildhall
 
+## 1.0.5
+
+- Updated shared YippYapp library.
+
 ## 1.0.4
 
 - **Fixed: since the game's update of 20 November, guildies' professions stopped showing.** The
