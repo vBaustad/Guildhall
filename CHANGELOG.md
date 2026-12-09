@@ -1,6 +1,6 @@
 # Guildhall
 
-## Unreleased
+## 1.0.6
 
 - **Materials from WoW: Forever's latest hotfixes.** About 190 recipes now need fewer materials, most of them in Tailoring, Leatherworking, Blacksmithing and Enchanting. Guildhall shows the new amounts under an item and on craft requests.
 - **Recipe data from the game's newest client, build 1.60.1.71346.** Centaur Hoofwarmers is a new Leatherworking pattern. Five Tailoring bags need one more bolt, Skywall Souffle and Pincer Bites take Mild Spices instead of Simple Flour, and SAF-T Tabs and the SAF-T Copper Bomb take Linen Cloth instead of a Linen Cloak. Orcish War Leggings, Draught of Water Walking, Tanning Rack and the 9-60 Battery Pack show the skill the game asks for.
